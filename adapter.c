@@ -9,8 +9,8 @@ extern int32_t toob_process(uint32_t, double, float*, size_t, double*, size_t,
 extern uint32_t blood_last_trap_code(void);
 
 typedef struct {
-    double fs, state[8];
-    float *ports[8];
+    double fs, state[27];
+    float *ports[15];
     uint32_t kind;
 } Effect;
 
@@ -31,7 +31,7 @@ static LV2_Handle create(const LV2_Descriptor *d, double fs, const char *path,
 /** Retain host-owned audio and control buffers until reconnected. */
 static void connect_port(LV2_Handle handle, uint32_t port, void *data) {
     Effect *e = handle;
-    if (port < 8) e->ports[port] = data;
+    if (port < 15) e->ports[port] = data;
 }
 
 /** Clear history when transport restarts. */
@@ -45,14 +45,15 @@ static void run(LV2_Handle handle, uint32_t n) {
     Effect *e = handle;
     float *out = e->ports[1];
     if (!n) return;
-    double p[6];
-    for (unsigned i = 0; i < 6; ++i) {
+    double p[13] = {0};
+    const unsigned count[] = {4, 6, 13};
+    for (unsigned i = 0; i < count[e->kind]; ++i) {
         const double *range = limits[e->kind][i];
         const float *port = e->ports[i + 2];
         p[i] = port && isfinite(*port) ? fmin(range[1], fmax(range[0], *port)) : range[2];
     }
     if (out != e->ports[0]) memmove(out, e->ports[0], n * sizeof(float));
-    int ok = toob_process(e->kind, e->fs, out, n, e->state, 8, p, 6);
+    int ok = toob_process(e->kind, e->fs, out, n, e->state, 27, p, 13);
     if (blood_last_trap_code() || !ok) {
         memset(out, 0, n * sizeof(float));
         activate(handle);

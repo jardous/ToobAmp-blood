@@ -1,6 +1,63 @@
 namespace toobamp
 
-/// Apply normal mono tremolo. State holds phase, depth, target, step and ramp count.
+/// Normalized second-order section, with the leading denominator equal to one.
+@derive(Copy)
+priv struct Section { b0: f64, b1: f64, b2: f64, a1: f64, a2: f64 }
+
+/// Prewarp the analog prototype at its corner and map it to the digital domain.
+priv fn transform(hz: f64, fs: f64, b0: f64, b1: f64, b2: f64, a0: f64, a1: f64, a2: f64) -> Section {
+    let k = 1.0 / std.f64.tan(3.141592653589793 * std.num.min(hz / fs, 0.49))
+    let k2 = k * k
+    let inv = 1.0 / (a0 + a1 * k + a2 * k2)
+    Section {
+        b0: (b0 + b1 * k + b2 * k2) * inv,
+        b1: 2.0 * (b0 - b2 * k2) * inv,
+        b2: (b0 - b1 * k + b2 * k2) * inv,
+        a1: 2.0 * (a0 - a2 * k2) * inv,
+        a2: (a0 - a1 * k + a2 * k2) * inv,
+    }
+}
+
+/// Reverse the upstream low-pass prototype to obtain its high-pass counterpart.
+priv fn cut(hz: f64, fs: f64, high_pass: bool) -> Section {
+    let gain = 0.8291449788086549
+    let a = 0.8484582463996709
+    let b = 1.156251050939778
+    if high_pass {
+        transform(hz, fs, 0.0, 0.0, gain, 1.0, b, a)
+    } else {
+        transform(hz, fs, gain, 0.0, 0.0, a, b, 1.0)
+    }
+}
+
+/// Build a shelf with the same fixed Q as ToobAmp's ShelvingFilter.
+priv fn shelf(hz: f64, fs: f64, db: f64, high: bool) -> Section {
+    let a = std.f64.pow(10.0, db / 40.0)
+    if high {
+        let d = 1.0 / (std.f64.sqrt(a) * 0.7)
+        transform(hz, fs, 1.0, a * d, a, 1.0, d, 1.0 / a)
+    } else {
+        let d = std.f64.sqrt(a) / 0.7
+        transform(hz, fs, a * a, a * d, a, 1.0, d, a)
+    }
+}
+
+/// Advance an independent section, retaining history across block boundaries.
+priv fn tick(v: f64, mut s: [f64], offset: u64, c: Section) -> f64 {
+    let y = c.b0 * v + c.b1 * s[offset] + c.b2 * s[offset + 1] - c.a1 * s[offset + 2] - c.a2 * s[offset + 3]
+    s[offset + 1] = s[offset]
+    s[offset] = v
+    s[offset + 3] = s[offset + 2]
+    s[offset + 2] = if std.f64.abs(y) < 1.0e-30 { 0.0 } else { y }
+    s[offset + 2]
+}
+
+/// Clear bypassed filters so switching back cannot replay old audio.
+priv fn clear_section(mut s: [f64], offset: u64) {
+    for i in 0..4 { s[offset + i] = 0.0 }
+}
+
+/// Apply mono tremolo. State holds phase, depth, target, step, count and filter history.
 priv fn tremolo(mut x: [f32], mut s: [f64], p: [f64], fs: f64) {
     let tau = 6.283185307179586
     let scale = tau * std.f64.pow(10.0, -2.5 + 3.5 * p[2])
@@ -18,6 +75,12 @@ priv fn tremolo(mut x: [f32], mut s: [f64], p: [f64], fs: f64) {
         s[3] = (p[1] - s[1]) / s[4]
     }
     let phase = s[0]
+    let low = cut(144.0, fs, false)
+    let high = cut(632.0, fs, true)
+    if p[3] < 0.5 {
+        clear_section(mut s, 5)
+        clear_section(mut s, 9)
+    }
     for i in 0..x.len() {
         if s[4] > 0.0 {
             s[1] += s[3]
@@ -27,9 +90,17 @@ priv fn tremolo(mut x: [f32], mut s: [f64], p: [f64], fs: f64) {
                 s[4] = -1.0
             }
         }
-        let lfo = 0.25 + 0.75 * std.f64.sin(phase)
-        let gain = (std.f64.atan(scale * lfo) - bottom) * norm
-        x[i] = (x[i].to_f64() * (1.0 + s[1] * (gain - 1.0))).to_f32()
+        let lfo = 0.75 * std.f64.sin(phase)
+        let gain = (std.f64.atan(scale * (0.25 + lfo)) - bottom) * norm
+        let v = x[i].to_f64()
+        if p[3] >= 0.5 {
+            let other = (std.f64.atan(scale * (0.25 - lfo)) - bottom) * norm
+            let bass = tick(v, mut s, 5, low)
+            let treble = tick(v, mut s, 9, high)
+            x[i] = (v + s[1] * (gain * bass + other * treble - v)).to_f32()
+        } else {
+            x[i] = (v * (1.0 + s[1] * (gain - 1.0))).to_f32()
+        }
         phase += delta
         if phase >= tau { phase -= tau }
     }
@@ -84,8 +155,8 @@ priv fn gate(mut x: [f32], mut s: [f64], p: [f64], fs: f64) {
     }
 }
 
-/// Apply one BellFilter section. Keep input and output history across retuning.
-priv fn bell(mut x: [f32], mut s: [f64], offset: u64, hz: f64, db: f64, q: f64, fs: f64) {
+/// Compute a peaking EQ section using upstream BellFilter coefficients.
+priv fn bell(hz: f64, db: f64, q: f64, fs: f64) -> Section {
     let w = 6.283185307179586 * std.num.min(hz / fs, 0.49)
     let alpha = std.f64.sin(w) / (2.0 * q)
     let a = std.f64.pow(10.0, db / 40.0)
@@ -94,36 +165,56 @@ priv fn bell(mut x: [f32], mut s: [f64], offset: u64, hz: f64, db: f64, q: f64, 
     let b1 = -2.0 * std.f64.cos(w) * inv
     let b2 = (1.0 - alpha * a) * inv
     let a2 = (1.0 - alpha / a) * inv
-    let x1 = s[offset]
-    let x2 = s[offset + 1]
-    let y1 = s[offset + 2]
-    let y2 = s[offset + 3]
+    Section { b0: b0, b1: b1, b2: b2, a1: b1, a2: a2 }
+}
+
+/// Apply the six sections in upstream order, rounding once at output.
+priv fn equalize(mut x: [f32], mut s: [f64], p: [f64], fs: f64) {
+    let hmf = bell(p[3], p[4], p[5], fs)
+    let lmf = bell(p[0], p[1], p[2], fs)
+    let high = shelf(p[8], fs, p[9], true)
+    let low = shelf(p[6], fs, p[7], false)
+    let high_cut = cut(p[11], fs, false)
+    let low_cut = cut(p[10], fs, true)
+    let target = std.f64.pow(10.0, p[12] / 20.0)
+    if p[4] == 0.0 { clear_section(mut s, 0) }
+    if p[1] == 0.0 { clear_section(mut s, 4) }
+    if p[9] == 0.0 { clear_section(mut s, 8) }
+    if p[7] == 0.0 { clear_section(mut s, 12) }
+    if p[11] >= 21000.0 { clear_section(mut s, 16) }
+    if p[10] <= 20.0 { clear_section(mut s, 20) }
+    if s[24] == 0.0 { s[24] = target }
+    if s[25] != target {
+        s[25] = target
+        s[26] = (target - s[24]) / (fs * 0.1)
+    }
     for i in 0..x.len() {
         let v = x[i].to_f64()
-        let y = b0 * v + b1 * (x1 - y1) + b2 * x2 - a2 * y2
-        x2 = x1
-        x1 = v
-        y2 = y1
-        y1 = if std.f64.abs(y) < 1.0e-30 { 0.0 } else { y }
-        x[i] = y1.to_f32()
+        if p[4] != 0.0 { v = tick(v, mut s, 0, hmf) }
+        if p[1] != 0.0 { v = tick(v, mut s, 4, lmf) }
+        if p[9] != 0.0 { v = tick(v, mut s, 8, high) }
+        if p[7] != 0.0 { v = tick(v, mut s, 12, low) }
+        if p[11] < 21000.0 { v = tick(v, mut s, 16, high_cut) }
+        if p[10] > 20.0 { v = tick(v, mut s, 20, low_cut) }
+        if s[24] < target {
+            s[24] = std.num.min(target, s[24] + s[26])
+        } else if s[24] > target {
+            s[24] = std.num.max(target, s[24] + s[26])
+        }
+        x[i] = (v * s[24]).to_f32()
     }
-    s[offset] = x1
-    s[offset + 1] = x2
-    s[offset + 2] = y1
-    s[offset + 3] = y2
 }
 
 /// Process an in-place LV2 block with controls validated by the adapter.
 @export("toob_process")
 pub fn process(kind: u32, fs: f64, mut x: [f32], mut s: [f64], p: [f64]) -> i32 {
-    if s.len() < 8 || p.len() < 6 || fs < 8000.0 { return 0 }
+    if s.len() < 27 || p.len() < 13 || fs < 8000.0 { return 0 }
     if kind == 0 {
         tremolo(mut x, mut s, p, fs)
     } else if kind == 1 {
         gate(mut x, mut s, p, fs)
     } else if kind == 2 {
-        bell(mut x, mut s, 0, p[3], p[4], p[5], fs)
-        bell(mut x, mut s, 4, p[0], p[1], p[2], fs)
+        equalize(mut x, mut s, p, fs)
     } else {
         return 0
     }
@@ -135,16 +226,17 @@ pub fn process(kind: u32, fs: f64, mut x: [f32], mut s: [f64], p: [f64]) -> i32 
 priv fn check_budget(mut x: [f32], mut a: [f64], mut b: [f64], mut c: [f64], p: [f64], t: [f64]) {
     tremolo(mut x, mut a, t, 48000.0)
     gate(mut x, mut b, p, 48000.0)
-    bell(mut x, mut c, 0, 1000.0, 6.0, 1.0, 48000.0)
+    let eq: [f64; 13] = [1000.0, 6.0, 1.0, 2000.0, 1.0, 1.0, 120.0, 1.0, 3000.0, 1.0, 80.0, 12000.0, 0.0]
+    equalize(mut x, mut c, eq, 48000.0)
 }
 
 test "processing kernels avoid heap allocations and buffer copies" {
-    let a: Vec<f64> = Vec.filled(8, 0.0)
+    let a: Vec<f64> = Vec.filled(27, 0.0)
     let b: Vec<f64> = Vec.filled(8, 0.0)
-    let c: Vec<f64> = Vec.filled(8, 0.0)
+    let c: Vec<f64> = Vec.filled(27, 0.0)
     let x: Vec<f32> = Vec.filled(128, 0.5)
     let p: Vec<f64> = [-20.0, -6.0, -60.0, 1.0, 1.0, 10.0]
-    let t: Vec<f64> = [4.0, 0.5, 0.5]
+    let t: Vec<f64> = [4.0, 0.5, 0.5, 1.0]
     check_budget(mut x, mut a, mut b, mut c, p, t)
     assert x[127] > 0.0
 }

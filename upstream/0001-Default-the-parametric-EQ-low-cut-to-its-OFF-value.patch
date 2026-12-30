@@ -1,0 +1,39 @@
+From a6e60ae0223fe0d4a83d23c25d1155a7e1570684 Mon Sep 17 00:00:00 2001
+From: Jiri Popek <jiri.popek@gmail.com>
+Date: Wed, 30 Dec 2026 23:52:22 +0100
+Subject: [PATCH] Default the parametric EQ low cut to its OFF value
+
+---
+ src/ToobAmp.lv2/ttl.in/ToobParametricEq.ttl.in       | 2 +-
+ src/ToobAmp.lv2/ttl.in/ToobParametricEqStereo.ttl.in | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/ToobAmp.lv2/ttl.in/ToobParametricEq.ttl.in b/src/ToobAmp.lv2/ttl.in/ToobParametricEq.ttl.in
+index cd32536..bfd5037 100644
+--- a/src/ToobAmp.lv2/ttl.in/ToobParametricEq.ttl.in
++++ b/src/ToobAmp.lv2/ttl.in/ToobParametricEq.ttl.in
+@@ -116,7 +116,7 @@ TooB Parametric EQ provides a flexible 4-band parametric studio EQ that is up th
+                 lv2:name "Lo Cut";
+                 pg:group parametric_eq:filterGroup;
+ 
+-                lv2:default 0.0 ;
++                lv2:default 20.0 ;
+                 lv2:minimum 20.0 ;
+                 lv2:maximum 350.0 ;
+                 lv2:portProperty epp:logarithmic;
+diff --git a/src/ToobAmp.lv2/ttl.in/ToobParametricEqStereo.ttl.in b/src/ToobAmp.lv2/ttl.in/ToobParametricEqStereo.ttl.in
+index b62a4f6..1e215f5 100644
+--- a/src/ToobAmp.lv2/ttl.in/ToobParametricEqStereo.ttl.in
++++ b/src/ToobAmp.lv2/ttl.in/ToobParametricEqStereo.ttl.in
+@@ -116,7 +116,7 @@ TooB Parametric EQ provides a flexible 4-band parametric studio EQ that is up th
+                 lv2:name "Lo Cut";
+                 pg:group toob-parametric-eq-stereo:filterGroup;
+ 
+-                lv2:default 0.0 ;
++                lv2:default 20.0 ;
+                 lv2:minimum 20.0 ;
+                 lv2:maximum 350.0 ;
+                 lv2:portProperty epp:logarithmic;
+-- 
+2.56.1
+

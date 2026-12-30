@@ -98,6 +98,31 @@ class Effects(unittest.TestCase):
             out = render(2, [1000, gain, 1, 3000, 0, 1], data)
             self.assertAlmostEqual(max(out[-480:]), 10 ** (gain / 20), delta=1e-5)
 
+    def test_shelves_and_cuts(self):
+        """Check DC, Nyquist, and the bypass endpoints for both filter pairs."""
+        bells = [400, 0, 1, 2000, 0, 1]
+        dc = [1] * 9600
+        alternating = [-1, 1] * 4800
+        shelves = bells + [120, 6, 2000, -6]
+        self.assertAlmostEqual(render(2, shelves, dc)[-1], 10 ** 0.3, places=5)
+        self.assertAlmostEqual(render(2, shelves, alternating)[-1], 10 ** -0.3, places=5)
+        cuts = bells + [120, 0, 2000, 0, 80, 12000]
+        for signal in (dc, alternating):
+            self.assertAlmostEqual(render(2, cuts, signal)[-1], 0, places=5)
+            self.assertEqual(render(2, [], signal), signal)
+        gain = bells + [120, 0, 2000, 0, 20, 21000, 6]
+        self.assertAlmostEqual(render(2, gain, dc)[-1], 10 ** 0.3, places=5)
+
+    def test_harmonic(self):
+        """Low and high bands must peak a half cycle apart."""
+        controls = [4, 1, 0, 1]
+        bass = render(0, controls, [1] * 12000)
+        treble = render(0, controls, [-1, 1] * 6000)
+        self.assertGreater(bass[3000], 0.9)
+        self.assertAlmostEqual(bass[9000], 0, places=5)
+        self.assertGreater(abs(treble[9000]), 0.9)
+        self.assertAlmostEqual(treble[3000], 0, places=5)
+
     def test_blocks(self):
         """Chunk boundaries and port aliasing must leave results unchanged."""
         data = [math.sin(i / 10) for i in range(2049)]
@@ -115,3 +140,5 @@ if __name__ == "__main__":
         raise SystemExit(1)
     for k in range(3):
         render(k, [], [0.25] * (4096 * 64), bench=True)
+    render(2, [400, 3, 1, 2000, -4, 2, 120, 3, 3000, -2, 80, 12000, 1],
+           [0.25] * (4096 * 64), bench=True)

@@ -1,0 +1,25 @@
+From b7504662c23fdcb28eb7a6b299acb43d3e925af5 Mon Sep 17 00:00:00 2001
+From: Jiri Popek <jiri.popek@gmail.com>
+Date: Thu, 31 Dec 2026 00:10:06 +0100
+Subject: [PATCH] Use the right input for stereo looper overdubs
+
+---
+ src/record_plugins/ToobLoopers.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/record_plugins/ToobLoopers.cpp b/src/record_plugins/ToobLoopers.cpp
+index efdb264..e6933e8 100644
+--- a/src/record_plugins/ToobLoopers.cpp
++++ b/src/record_plugins/ToobLoopers.cpp
+@@ -1294,7 +1294,7 @@ void ToobLooperEngine::Loop::process(
+                 outL[index] += playLevel * vLeft;
+                 outR[index] += playLevel * vRight;
+                 float left = inL[index];
+-                float right = inL[index];
++                float right = inR[index];
+                 vLeft += recordLevel * left;
+                 vRight += recordLevel * right;
+ 
+-- 
+2.56.1
+

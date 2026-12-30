@@ -58,7 +58,7 @@ priv fn clear_section(mut s: [f64], offset: u64) {
 }
 
 /// Apply mono tremolo. State holds phase, depth, target, step, count and filter history.
-priv fn tremolo(mut x: [f32], mut s: [f64], p: [f64], fs: f64) {
+priv fn tremolo(mut x: [f32], mut s: [f64], p: [f64], fs: f64, direction: f64) {
     let tau = 6.283185307179586
     let scale = tau * std.f64.pow(10.0, -2.5 + 3.5 * p[2])
     let bottom = std.f64.atan(-0.5 * scale)
@@ -90,7 +90,7 @@ priv fn tremolo(mut x: [f32], mut s: [f64], p: [f64], fs: f64) {
                 s[4] = -1.0
             }
         }
-        let lfo = 0.75 * std.f64.sin(phase)
+        let lfo = direction * 0.75 * std.f64.sin(phase)
         let gain = (std.f64.atan(scale * (0.25 + lfo)) - bottom) * norm
         let v = x[i].to_f64()
         if p[3] >= 0.5 {
@@ -210,11 +210,27 @@ priv fn equalize(mut x: [f32], mut s: [f64], p: [f64], fs: f64) {
 pub fn process(kind: u32, fs: f64, mut x: [f32], mut s: [f64], p: [f64]) -> i32 {
     if s.len() < 27 || p.len() < 13 || fs < 8000.0 { return 0 }
     if kind == 0 {
-        tremolo(mut x, mut s, p, fs)
+        tremolo(mut x, mut s, p, fs, 1.0)
     } else if kind == 1 {
         gate(mut x, mut s, p, fs)
     } else if kind == 2 {
         equalize(mut x, mut s, p, fs)
+    } else if kind == 3 {
+        tremolo(mut x, mut s, p, fs, -1.0)
+    } else if kind == 4 {
+        volume(mut x, mut s, p[0], fs)
+    } else if kind == 5 {
+        echo(mut x, mut s, p, fs)
+    } else if kind == 6 {
+        phaser(mut x, mut s, p, fs)
+    } else if kind == 7 {
+        tone(mut x, mut s, p, fs)
+    } else if kind == 8 {
+        three_band(mut x, mut s, p, fs)
+    } else if kind == 9 {
+        graphic(mut x, mut s, p, fs)
+    } else if kind == 10 || kind == 11 {
+        front_end(mut x, mut s, p, fs, kind == 11)
     } else {
         return 0
     }
@@ -224,7 +240,7 @@ pub fn process(kind: u32, fs: f64, mut x: [f32], mut s: [f64], p: [f64]) -> i32 
 /// Measure kernels only, excluding fixture buffers and host-side setup.
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 priv fn check_budget(mut x: [f32], mut a: [f64], mut b: [f64], mut c: [f64], p: [f64], t: [f64]) {
-    tremolo(mut x, mut a, t, 48000.0)
+    tremolo(mut x, mut a, t, 48000.0, 1.0)
     gate(mut x, mut b, p, 48000.0)
     let eq: [f64; 13] = [1000.0, 6.0, 1.0, 2000.0, 1.0, 1.0, 120.0, 1.0, 3000.0, 1.0, 80.0, 12000.0, 0.0]
     equalize(mut x, mut c, eq, 48000.0)

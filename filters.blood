@@ -1,0 +1,80 @@
+namespace toobamp
+
+/// Three-band NAM control curves use a narrower mid cut than boost.
+priv fn three_band(mut x: [f32], mut s: [f64], p: [f64], fs: f64) {
+    let bass = shelf(150.0, fs, 4.0 * (p[0] - 5.0), false)
+    let mid = bell(425.0, 3.0 * (p[1] - 5.0), if p[1] < 5.0 { 1.5 } else { 0.7 }, fs)
+    let treble = shelf(1800.0, fs, 2.0 * (p[2] - 5.0), true)
+    for i in 0..x.len() {
+        let v = tick(x[i].to_f64(), mut s, 0, bass)
+        let y = tick(v, mut s, 4, mid)
+        x[i] = tick(y, mut s, 8, treble).to_f32()
+    }
+    volume(mut x, mut s, p[3], fs)
+}
+
+/// Seven octave-spaced peaking filters, sharing no history between bands.
+priv fn graphic(mut x: [f32], mut s: [f64], p: [f64], fs: f64) {
+    let hz = 100.0
+    for j in 0..7 {
+        if p[j] == 0.0 || hz >= fs * 0.49 {
+            clear_section(mut s, j * 4)
+        } else {
+            let section = bell(hz, p[j], 1.414213562373095, fs)
+            for i in 0..x.len() {
+                x[i] = tick(x[i].to_f64(), mut s, j * 4, section).to_f32()
+            }
+        }
+        hz *= 2.0
+    }
+    let level = fader(p[7])
+    for i in 0..x.len() {
+        x[i] = (x[i].to_f64() * ramp(mut s, 28, level, fs)).to_f32()
+    }
+}
+
+/// Common input and cabinet conditioning followed by a gate or fractional comb.
+priv fn front_end(mut x: [f32], mut s: [f64], p: [f64], fs: f64, cabinet: bool) {
+    let low = cut(p[0], fs, true)
+    let high = cut(p[3], fs, false)
+    let bright = shelf(p[2], fs, -p[1], false)
+    let gain = fader(p[4])
+    let threshold = std.f64.pow(10.0, p[5] / 20.0)
+    let distance = if cabinet { fs / (2.0 * p[6]) } else { 0.0 }
+    let whole = distance.to_u64()
+    let frac = distance - whole.to_f64()
+    let size = s.len() - 28
+    let head = s[13].to_u64()
+    if p[0] <= 30.0 { clear_section(mut s, 0) }
+    if p[3] >= 13000.0 { clear_section(mut s, 4) }
+    if p[1] == 0.0 { clear_section(mut s, 8) }
+    for i in 0..x.len() {
+        let v = x[i].to_f64()
+        if p[0] > 30.0 { v = tick(v, mut s, 0, low) }
+        if p[3] < 13000.0 { v = tick(v, mut s, 4, high) }
+        if p[1] != 0.0 { v = tick(v, mut s, 8, bright) }
+        v *= ramp(mut s, 20, gain, fs)
+        if cabinet {
+            s[28 + head] = v
+            let a = (head + size - whole) % size
+            let b = if a == 0 { size - 1 } else { a - 1 }
+            let delayed = s[28 + a] * (1.0 - frac) + s[28 + b] * frac
+            v += 0.5 * p[5] * (delayed - v)
+            head = (head + 1) % size
+        } else if p[5] > -120.0 {
+            let peak = std.f64.abs(v)
+            if peak >= threshold || (s[14] > 0.0 && peak >= threshold * 0.25) {
+                s[14] = fs * 0.2
+            }
+            if s[14] > 0.0 {
+                s[14] -= 1.0
+                s[15] = std.num.min(1.0, s[15] + 1000.0 / fs)
+            } else {
+                s[15] = std.num.max(0.0, s[15] - 1.0 / (0.3 * fs))
+            }
+            v *= s[15]
+        }
+        x[i] = v.to_f32()
+    }
+    s[13] = head.to_f64()
+}

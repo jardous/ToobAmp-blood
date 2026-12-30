@@ -1,0 +1,49 @@
+From 032409fd1daec7c5e9f7eba51e18d1e6593f1f00 Mon Sep 17 00:00:00 2001
+From: Jiri Popek <jiri.popek@gmail.com>
+Date: Thu, 31 Dec 2026 00:00:57 +0100
+Subject: [PATCH] Isolate left and right filter history in stereo Tone
+
+---
+ src/ToobTone.cpp | 6 +-----
+ src/ToobTone.hpp | 1 -
+ 2 files changed, 1 insertion(+), 6 deletions(-)
+
+diff --git a/src/ToobTone.cpp b/src/ToobTone.cpp
+index 49dcdb8..c661248 100644
+--- a/src/ToobTone.cpp
++++ b/src/ToobTone.cpp
+@@ -71,10 +71,6 @@ void ToobTone::UpdateFilter()
+         this->filterGainDb = db * (FC_HIGH_GAIN_ADJUSTMENT_DB / 20.0);
+         this->filterGain = Db2AF(filterGainDb, -120);
+     }
+-    if (isStereo)
+-    {
+-        shelvingFilterR.CopyFilterValues(shelvingFilter);
+-    }
+     responseChanged = true;
+ }
+ 
+@@ -113,7 +109,7 @@ void ToobTone::Run(uint32_t n_samples)
+         {
+             float gain = filterGain * gainDezipper.Tick();
+             out[i] = shelvingFilter.Tick(in[i]) * gain;
+-            outR[i] = shelvingFilter.Tick(inR[i]) * gain;
++            outR[i] = shelvingFilter.TickR(inR[i]) * gain;
+         }
+     }
+     else
+diff --git a/src/ToobTone.hpp b/src/ToobTone.hpp
+index 38eb709..3e65e04 100644
+--- a/src/ToobTone.hpp
++++ b/src/ToobTone.hpp
+@@ -112,7 +112,6 @@ private:
+ 
+     void UpdateFilter();
+     ShelvingFilter shelvingFilter;
+-    ShelvingFilter shelvingFilterR;
+     float filterGain = 1.0;
+     float filterGainDb = 0;
+ 
+-- 
+2.56.1
+

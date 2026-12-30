@@ -7,11 +7,17 @@
 extern int32_t toob_process(uint32_t, double, float*, size_t, double*, size_t,
                             const double*, size_t);
 extern uint32_t blood_last_trap_code(void);
+extern int32_t toob_space(uint32_t, double, float*, size_t, float*, size_t, double*, size_t,
+                          const double*, size_t);
+extern int32_t toob_mix(double, float*, size_t, float*, size_t, double*, size_t,
+                        const double*, size_t);
 
 typedef struct {
-    double fs, state[27];
-    float *ports[15];
+    double fs;
+    size_t length;
+    float *ports[17];
     uint32_t kind;
+    double state[];
 } Effect;
 
 /** Allocate all persistent storage before the host starts streaming. */
@@ -20,10 +26,19 @@ static LV2_Handle create(const LV2_Descriptor *d, double fs, const char *path,
     (void)path;
     (void)features;
     if (!isfinite(fs) || fs < 8000 || fs > 768000) return NULL;
-    Effect *e = calloc(1, sizeof *e);
+    unsigned id = 0;
+    while (id < PLUGINS && lv2_descriptor(id) != d) ++id;
+    if (id == PLUGINS) return NULL;
+    size_t length = id == 4 ? (size_t)(fs * 3) + 2 : 27;
+    if (id >= 11 && id <= 13) length = 1058 + (size_t)(fs * 0.05);
+    if (id == 14) length = 44 + 24 * (24 + (size_t)(fs * 1617 / 44100));
+    if (id == 17 || id == 18) length = 32;
+    if (id == 19) length = 30 + (size_t)(fs / 2000);
+    Effect *e = calloc(1, sizeof *e + sizeof(double) * (length + 27));
     if (e) {
         e->fs = fs;
-        e->kind = !strcmp(d->URI, URI0) ? 0 : !strcmp(d->URI, URI1) ? 1 : 2;
+        e->kind = id;
+        e->length = length;
     }
     return e;
 }
@@ -31,13 +46,13 @@ static LV2_Handle create(const LV2_Descriptor *d, double fs, const char *path,
 /** Retain host-owned audio and control buffers until reconnected. */
 static void connect_port(LV2_Handle handle, uint32_t port, void *data) {
     Effect *e = handle;
-    if (port < 15) e->ports[port] = data;
+    if (port < 17) e->ports[port] = data;
 }
 
 /** Clear history when transport restarts. */
 static void activate(LV2_Handle handle) {
     Effect *e = handle;
-    memset(e->state, 0, sizeof e->state);
+    memset(e->state, 0, (e->length + 27) * sizeof(double));
 }
 
 /** Use one mutable audio slice so hosts can safely alias input and output. */
@@ -46,16 +61,37 @@ static void run(LV2_Handle handle, uint32_t n) {
     float *out = e->ports[1];
     if (!n) return;
     double p[13] = {0};
-    const unsigned count[] = {4, 6, 13};
+    const unsigned kernel[PLUGINS] = {0, 1, 2, 4, 5, 6, 7, 0, 0, 2, 7, 0, 0, 0, 0, 8, 8, 9, 10, 11};
+    const int stereo = audio[e->kind] == 4;
+    float *right = audio[e->kind] > 2 ? e->ports[audio[e->kind] - 1] : NULL;
     for (unsigned i = 0; i < count[e->kind]; ++i) {
         const double *range = limits[e->kind][i];
-        const float *port = e->ports[i + 2];
+        const float *port = e->ports[i + audio[e->kind]];
         p[i] = port && isfinite(*port) ? fmin(range[1], fmax(range[0], *port)) : range[2];
     }
-    if (out != e->ports[0]) memmove(out, e->ports[0], n * sizeof(float));
-    int ok = toob_process(e->kind, e->fs, out, n, e->state, 27, p, 13);
-    if (blood_last_trap_code() || !ok) {
+    if (stereo) {
+        for (size_t i = 0; i < n; ++i) {
+            float l = e->ports[0][i], r = e->ports[2][i];
+            out[i] = l;
+            right[i] = r;
+        }
+    } else if (out != e->ports[0]) memmove(out, e->ports[0], n * sizeof(float));
+    int ok;
+    if (e->kind >= 11 && e->kind <= 14)
+        ok = toob_space(e->kind, e->fs, out, n, right, right ? n : 0, e->state, e->length, p, 13);
+    else if (e->kind == 7)
+        ok = toob_mix(e->fs, out, n, right, n, e->state, 27, p, 13);
+    else
+        ok = toob_process(kernel[e->kind], e->fs, out, n, e->state, e->length, p, 13);
+    ok = !blood_last_trap_code() && ok;
+    if (ok && stereo && e->kind != 7 && e->kind != 14) {
+        unsigned id = kernel[e->kind];
+        ok = toob_process(id == 0 ? 3 : id, e->fs, right, n, e->state + e->length, 27, p, 13);
+        ok = !blood_last_trap_code() && ok;
+    }
+    if (!ok) {
         memset(out, 0, n * sizeof(float));
+        if (right) memset(right, 0, n * sizeof(float));
         activate(handle);
     }
 }
@@ -63,9 +99,8 @@ static void run(LV2_Handle handle, uint32_t n) {
 /** Publish stable, independent identities to avoid replacing upstream presets. */
 LV2_SYMBOL_EXPORT const LV2_Descriptor *lv2_descriptor(uint32_t index) {
     static const LV2_Descriptor plugins[] = {
-        {URI0, create, connect_port, activate, run, NULL, free, NULL},
-        {URI1, create, connect_port, activate, run, NULL, free, NULL},
-        {URI2, create, connect_port, activate, run, NULL, free, NULL},
+#define ENTRY(uri) {uri, create, connect_port, activate, run, NULL, free, NULL}
+        ENTRIES
     };
-    return index < 3 ? &plugins[index] : NULL;
+    return index < PLUGINS ? &plugins[index] : NULL;
 }

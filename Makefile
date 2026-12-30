@@ -1,12 +1,15 @@
 bundle = build/ToobAmp-blood.lv2
 plugin = $(bundle)/toob.so
-.PHONY: all check clean
-all: $(plugin)
+.PHONY: all check clean check-ui
+all: $(plugin) $(bundle)/editor.so
+
+$(bundle)/editor.so: editor.c build/ports.h
+	$(CC) -std=c11 -O2 -Wall -Wextra -Ibuild -fPIC -shared -Wl,-z,defs -o $@ editor.c -lX11 -lm
 
 build/ports.h $(bundle)/manifest.ttl &: metadata.py
 	python3 metadata.py
 
-build/libtoob.a: lib.blood package.blood
+build/libtoob.a: $(wildcard *.blood)
 	mkdir -p build
 	blood build --emit staticlib -o $@
 
@@ -22,3 +25,7 @@ check: all
 
 clean:
 	rm -rf build
+
+check-ui: all
+	$(CC) -std=c11 -Ibuild editor_test.c -o build/editor_test -lX11 -ldl
+	PATH="$(CURDIR)/build/usr/bin:$$PATH" python3 ui_test.py

@@ -65,9 +65,83 @@ class Effects(unittest.TestCase):
 
     def test_descriptors(self):
         """Validate enumeration and unsupported rates."""
-        self.assertFalse(plugin.lv2_descriptor(3))
+        self.assertFalse(plugin.lv2_descriptor(20))
         with self.assertRaises(ValueError):
             render(0, [], [], fs=0)
+
+    def test_utilities(self):
+        """Verify mute, delay feedback, dry phaser and the neutral tone shelf."""
+        self.assertEqual(render(3, [-60], [1] * 64), [0] * 64)
+        self.assertAlmostEqual(render(3, [6], [1])[0], 10 ** 0.3, places=5)
+        out = render(4, [5, 100, 50], [1] + [0] * 720)
+        self.assertEqual([out[i] for i in (0, 240, 480, 720)], [1, 1, 0.25, 0.0625])
+        signal = [1] + [0] * 1023
+        self.assertEqual(render(5, [1, 0], signal), signal)
+        self.assertNotEqual(render(5, [1, 1], signal), signal)
+        self.assertEqual(render(6, [0, 0], signal), signal)
+
+    def test_filters(self):
+        """Neutral EQ and input controls pass audio, active filters change it."""
+        signal = [1] + [0] * 511
+        for kind, settings in [(15, [8, 4, 5]), (17, [10]), (18, [90, 3, 1200, 6000])]:
+            neutral = [30, 0, 1300, 13000] if kind == 18 else []
+            self.assertEqual(render(kind, neutral, signal), signal)
+            self.assertNotEqual(render(kind, settings, signal), signal)
+        self.assertEqual(render(18, [30, 0, 1300, 13000, 0, -80], [1e-6] * 512), [0] * 512)
+        cab = render(19, [30, 0, 1300, 13000, 0, 1, 8000], signal)
+        self.assertEqual(cab[:4], [0.5, 0, 0, 0.5])
+
+    def test_ambience(self):
+        """Check delayed energy, stereo spread and silence after clearing tails."""
+        for kind in (11, 12, 13, 14):
+            d = plugin.lv2_descriptor(kind).contents
+            h = d.create(c.byref(d), 48000, None, None)
+            self.assertTrue(h)
+            try:
+                n = 8192
+                src, l, r, zero = [(F * n)() for _ in range(4)]
+                src[0] = 1
+                ports = [src, l] if kind == 12 else [src, l, zero, r] if kind == 14 else [src, l, r]
+                for i, port in enumerate(ports):
+                    d.connect(h, i, c.byref(port))
+                d.activate(h)
+                d.run(h, n)
+                self.assertGreater(max(map(abs, l[1:])), 0.0001)
+                if kind != 12:
+                    self.assertGreater(max(map(abs, r[1:])), 0.0001)
+                    self.assertNotEqual(l[1:], r[1:])
+                src[0] = 0
+                d.activate(h)
+                d.run(h, n)
+                self.assertEqual(list(l), list(zero))
+            finally:
+                d.cleanup(h)
+
+    def test_stereo(self):
+        """Keep right-channel history independent, including in-place and after reset."""
+        for kind, params in [(7, [0, -1, 0, 1, 1, 1]), (8, [2, 1, 0, 1]),
+                             (9, [500, 12, 1, 2000, 6, 1]), (10, [-0.5, 0]), (16, [6, 5, 4, 0])]:
+            d = plugin.lv2_descriptor(kind).contents
+            h = d.create(c.byref(d), 48000, None, None)
+            self.assertTrue(h)
+            try:
+                left = (F * 512)(1)
+                right = (F * 512)()
+                ports = [left, left, right, right] + [F(v) for v in params]
+                for i, port in enumerate(ports):
+                    d.connect(h, i, c.byref(port))
+                d.activate(h)
+                d.run(h, 512)
+                self.assertGreater(max(map(abs, left)), 0)
+                self.assertEqual(list(right), [0] * 512)
+                d.activate(h)
+                left[:] = [0] * 512
+                right[0] = 1
+                d.run(h, 512)
+                self.assertEqual(list(left), [0] * 512)
+                self.assertGreater(max(map(abs, right)), 0)
+            finally:
+                d.cleanup(h)
 
     def test_gate(self):
         """A negative peak between thresholds refreshes hold without retriggering."""

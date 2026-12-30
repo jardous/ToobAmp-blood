@@ -1,0 +1,46 @@
+From 2c1b3df1809f2dc14cad9c749025b38622abc00d Mon Sep 17 00:00:00 2001
+From: Jiri Popek <jiri.popek@gmail.com>
+Date: Thu, 31 Dec 2026 00:00:15 +0100
+Subject: [PATCH] Keep delay line allocation out of the audio callback
+
+---
+ src/ToobDelay.cpp | 9 ++-------
+ 1 file changed, 2 insertions(+), 7 deletions(-)
+
+diff --git a/src/ToobDelay.cpp b/src/ToobDelay.cpp
+index 068eb15..39456a3 100644
+--- a/src/ToobDelay.cpp
++++ b/src/ToobDelay.cpp
+@@ -25,7 +25,6 @@
+ using namespace toob;
+ 
+ const float MAX_DELAY_MS = 4000;
+-const float NOMINAL_DELAY_MS = 1600;
+ 
+ ToobDelay::ToobDelay(
+     double rate,
+@@ -84,11 +83,6 @@ inline void ToobDelay::updateControls()
+         if (delayValue == 0)
+             delayValue = 1;
+ 
+-        size_t len = delayValue + 2;
+-        if (len > delayLine.size())
+-        {
+-            delayLine.resize(len);
+-        }
+     }
+     if (lastLevel != *level)
+     {
+@@ -120,7 +114,8 @@ inline void ToobDelay::updateControls()
+ }
+ void ToobDelay::Activate()
+ {
+-    delayLine.resize(uint32_t(NOMINAL_DELAY_MS*rate/1000)+2);
++    // Automation must not allocate or change the ring layout during Run.
++    delayLine.resize(uint32_t(MAX_DELAY_MS*rate/1000)+2);
+     lastDelay =lastLevel = lastFeedback = -1E30; // force updates
+     updateControls();
+     clear();
+-- 
+2.56.1
+

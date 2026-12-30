@@ -1,0 +1,116 @@
+namespace toobamp
+
+/// Use a 100 ms ramp on changes while starting immediately at the host value.
+priv fn ramp(mut s: [f64], index: u64, target: f64, fs: f64) -> f64 {
+    if s[index + 3] == 0.0 {
+        s[index] = target
+        s[index + 1] = target
+        s[index + 3] = 1.0
+    }
+    if s[index + 1] != target {
+        s[index + 1] = target
+        s[index + 2] = (target - s[index]) / (fs * 0.1)
+    }
+    if s[index] < target {
+        s[index] = std.num.min(target, s[index] + s[index + 2])
+    } else if s[index] > target {
+        s[index] = std.num.max(target, s[index] + s[index + 2])
+    }
+    s[index]
+}
+
+/// Treat the minimum fader setting as mute.
+priv fn fader(db: f64) -> f64 {
+    if db <= -60.0 { 0.0 } else { std.f64.pow(10.0, db / 20.0) }
+}
+
+/// Apply a smoothed fader to a mono stream.
+priv fn volume(mut x: [f32], mut s: [f64], db: f64, fs: f64) {
+    let gain = fader(db)
+    for i in 0..x.len() {
+        x[i] = (x[i].to_f64() * ramp(mut s, 20, gain, fs)).to_f32()
+    }
+}
+
+/// Mix both channels with upstream hard pan law, preserving in-place inputs.
+@export("toob_mix")
+pub fn mix(fs: f64, mut l: [f32], mut r: [f32], mut s: [f64], p: [f64]) -> i32 {
+    if l.len() != r.len() || s.len() < 16 || p.len() < 6 { return 0 }
+    let left = fader(p[0]) * (if p[4] > 0.0 { 1.0 } else { -1.0 })
+    let right = fader(p[2]) * (if p[5] > 0.0 { 1.0 } else { -1.0 })
+    let ll = left * std.num.min(1.0, 1.0 - p[1])
+    let lr = left * std.num.min(1.0, 1.0 + p[1])
+    let rl = right * std.num.min(1.0, 1.0 - p[3])
+    let rr = right * std.num.min(1.0, 1.0 + p[3])
+    for i in 0..l.len() {
+        let a = l[i].to_f64()
+        let b = r[i].to_f64()
+        let a1 = ramp(mut s, 0, ll, fs)
+        let a2 = ramp(mut s, 4, lr, fs)
+        let b1 = ramp(mut s, 8, rl, fs)
+        let b2 = ramp(mut s, 12, rr, fs)
+        l[i] = (a * a1 + b * b1).to_f32()
+        r[i] = (a * a2 + b * b2).to_f32()
+    }
+    1
+}
+
+/// Reproduce the squared wet and feedback controls on a fixed circular buffer.
+priv fn echo(mut x: [f32], mut s: [f64], p: [f64], fs: f64) {
+    let size = s.len() - 1
+    let delay = std.num.min(size, std.num.max(1, (p[0] * fs / 1000.0).to_u64()))
+    let wet = p[1] * p[1] / 10000.0
+    let feedback = std.num.min(0.999, p[2] * 0.01)
+    let head = s[0].to_u64()
+    for i in 0..x.len() {
+        let tap = if head >= delay { head - delay } else { head + size - delay }
+        let v = x[i].to_f64()
+        let tail = s[1 + tap]
+        let next = v + tail * feedback * feedback
+        s[head + 1] = if std.f64.abs(next) < 1.0e-30 { 0.0 } else { next }
+        x[i] = (v + wet * tail).to_f32()
+        head += 1
+        if head == size { head = 0 }
+    }
+    s[0] = head.to_f64()
+}
+
+/// Cascade four first-order allpasses with the Phase90 triangular frequency law.
+priv fn phaser(mut x: [f32], mut s: [f64], p: [f64], fs: f64) {
+    let k = 314.0 / 70.0
+    let a = 200.0 - 314.0 / (k - 2.0)
+    let m = -(k - 2.0) * (k - 2.0) / (314.0 * (k - 1.0))
+    let c = (k - 2.0) / 314.0
+    let fb = 0.44668359215096315
+    for i in 0..x.len() {
+        let tri = 1.0 - std.f64.abs(2.0 * s[0] - 1.0)
+        let hz = (a + 1.0 / (m * tri + c)) * 2.414213562373095
+        let t = std.f64.tan(3.141592653589793 * hz / fs)
+        let coeff = (t - 1.0) / (t + 1.0)
+        let dry = x[i].to_f64()
+        let v = (1.0 + fb) * dry + fb * s[5]
+        let y = v
+        for j in 1..5 {
+            let next = coeff * y + s[j]
+            s[j] = y - coeff * next
+            y = next
+        }
+        s[5] = 0.5 * (v + y)
+        let wet = ramp(mut s, 6, p[1], fs)
+        x[i] = (dry + wet * (s[5] - dry)).to_f32()
+        s[0] += p[0] / fs
+        if s[0] >= 1.0 { s[0] -= 1.0 }
+    }
+}
+
+/// Apply the single-knob shelf and empirical guitar loudness compensation.
+priv fn tone(mut x: [f32], mut s: [f64], p: [f64], fs: f64) {
+    let high = p[0] >= 0.0
+    let hz = if high { 1000.0 } else { 580.0 }
+    let db = if high { -14.0 * p[0] } else { 17.0 * p[0] }
+    let section = shelf(hz, fs, std.f64.abs(p[0]) * 20.0, high)
+    for i in 0..x.len() {
+        x[i] = tick(x[i].to_f64(), mut s, 0, section).to_f32()
+    }
+    volume(mut x, mut s, p[1] + db, fs)
+}

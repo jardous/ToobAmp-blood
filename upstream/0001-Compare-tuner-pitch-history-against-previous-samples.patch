@@ -1,0 +1,31 @@
+From 04f2a437bf33184f9e479d5386b81acdadfa7ec8 Mon Sep 17 00:00:00 2001
+From: Jiri Popek <jiri.popek@gmail.com>
+Date: Thu, 31 Dec 2026 00:17:08 +0100
+Subject: [PATCH] Compare tuner pitch history against previous samples
+
+---
+ src/ToobTuner.h | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/src/ToobTuner.h b/src/ToobTuner.h
+index 3b9daaf..07629c4 100644
+--- a/src/ToobTuner.h
++++ b/src/ToobTuner.h
+@@ -178,10 +178,10 @@ namespace toob
+ 				{
+ 					if (historicalValue == 0 || currentValue == 0) return false;
+ 
+-					double midi0 = std::fmod(LsNumerics::FrequencyToMidiNote(currentValue,440), 12.0);
+-					double midi1 = std::fmod(LsNumerics::FrequencyToMidiNote(currentValue,440) ,12.0);
+-
+-					return std::abs(midi0-midi1) < 0.5;
++					double midi0 = LsNumerics::FrequencyToMidiNote(currentValue,440);
++					double midi1 = LsNumerics::FrequencyToMidiNote(historicalValue,440);
++					// Compare pitch classes across the B/C boundary as well.
++					return std::abs(std::remainder(midi0 - midi1, 12.0)) < 0.5;
+ 
+ 
+ 				}
+-- 
+2.56.1
+

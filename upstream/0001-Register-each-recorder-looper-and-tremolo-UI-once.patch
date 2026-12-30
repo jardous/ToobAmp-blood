@@ -1,0 +1,51 @@
+From 7881bc2807b6e4e2e9c58c672b46efd874afbfd2 Mon Sep 17 00:00:00 2001
+From: Jiri Popek <jiri.popek@gmail.com>
+Date: Thu, 31 Dec 2026 00:07:41 +0100
+Subject: [PATCH] Register each recorder, looper and tremolo UI once
+
+---
+ src/CMakeLists.txt                    | 2 +-
+ src/record_plugins/ToobLoopers.cpp    | 1 -
+ src/record_plugins/ToobRecordMono.cpp | 1 -
+ 3 files changed, 1 insertion(+), 3 deletions(-)
+
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 7322e0c..c61788b 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -508,7 +508,7 @@ configure_file(ToobAmp.lv2/ttl.in/ToobTremoloMono.ttl.in ${CMAKE_CURRENT_BINARY_
+ add_custom_command(
+     OUTPUT ToobTremoloMonoInfo.hpp # Treated as relative to CMAKE_CURRENT_BINARY_DIR
+     COMMAND generate_lv2c_plugin_info
+-    http://two-play.com/plugins/toob-tremolo
++    http://two-play.com/plugins/toob-tremolo-mono
+     --ttl ${CMAKE_CURRENT_BINARY_DIR}/ToobAmp.lv2/
+     --out ${CMAKE_CURRENT_BINARY_DIR}/ToobTremoloMonoInfo.hpp
+     --class ToobTremoloMonoInfo
+diff --git a/src/record_plugins/ToobLoopers.cpp b/src/record_plugins/ToobLoopers.cpp
+index efdb264..df0bfd0 100644
+--- a/src/record_plugins/ToobLoopers.cpp
++++ b/src/record_plugins/ToobLoopers.cpp
+@@ -38,7 +38,6 @@ static constexpr float TRIGGER_LEAD_TIME = 0.001f;
+ static constexpr float TRIGGER_FADE_IN_TIME = 0.001f;
+ 
+ 
+-static REGISTRATION_DECLARATION PluginRegistration<ToobLooperFour> registration(ToobLooperFour::URI);
+ 
+ constexpr char PREFERRED_PATH_SEPARATOR = std::filesystem::path::preferred_separator;
+ 
+diff --git a/src/record_plugins/ToobRecordMono.cpp b/src/record_plugins/ToobRecordMono.cpp
+index 5f78a50..94dadf0 100644
+--- a/src/record_plugins/ToobRecordMono.cpp
++++ b/src/record_plugins/ToobRecordMono.cpp
+@@ -35,7 +35,6 @@
+ 
+ using namespace toob;
+ 
+-static REGISTRATION_DECLARATION PluginRegistration<ToobRecordMono> registration(ToobRecordMono::URI);
+ 
+ constexpr char PREFERRED_PATH_SEPARATOR = std::filesystem::path::preferred_separator;
+ 
+-- 
+2.56.1
+

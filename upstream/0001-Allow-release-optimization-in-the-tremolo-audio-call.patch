@@ -1,0 +1,25 @@
+From 30645aa3562f3a24e9b81446595e3d8dcbf5b5b7 Mon Sep 17 00:00:00 2001
+From: Jiri Popek <jiri.popek@gmail.com>
+Date: Wed, 30 Dec 2026 23:48:46 +0100
+Subject: [PATCH] Allow release optimization in the tremolo audio callbacks
+
+---
+ src/ToobTremolo.cpp | 2 --
+ 1 file changed, 2 deletions(-)
+
+diff --git a/src/ToobTremolo.cpp b/src/ToobTremolo.cpp
+index e82d57d..0977289 100644
+--- a/src/ToobTremolo.cpp
++++ b/src/ToobTremolo.cpp
+@@ -20,8 +20,6 @@
+ #include "ToobTremolo.hpp"
+ #include "LsNumerics/Denorms.hpp"
+ 
+-#pragma GCC optimize ("O0") 
+- 
+ using namespace LsNumerics;
+ 
+ ToobTremolo::ToobTremolo(double rate,
+-- 
+2.56.1
+

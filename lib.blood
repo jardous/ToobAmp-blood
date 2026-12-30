@@ -1,0 +1,160 @@
+namespace toobamp
+
+/// Apply normal mono tremolo. State holds phase, depth, target, step and ramp count.
+priv fn tremolo(mut x: [f32], mut s: [f64], p: [f64], fs: f64) {
+    let tau = 6.283185307179586
+    let scale = tau * std.f64.pow(10.0, -2.5 + 3.5 * p[2])
+    let bottom = std.f64.atan(-0.5 * scale)
+    let norm = 1.0 / (std.f64.atan(scale) - bottom)
+    let delta = tau * p[0] / fs
+    if s[4] == 0.0 {
+        s[1] = p[1]
+        s[2] = p[1]
+        s[4] = -1.0
+    }
+    if s[2] != p[1] {
+        s[2] = p[1]
+        s[4] = std.f64.floor(fs * 0.1)
+        s[3] = (p[1] - s[1]) / s[4]
+    }
+    let phase = s[0]
+    for i in 0..x.len() {
+        if s[4] > 0.0 {
+            s[1] += s[3]
+            s[4] -= 1.0
+            if s[4] == 0.0 {
+                s[1] = s[2]
+                s[4] = -1.0
+            }
+        }
+        let lfo = 0.25 + 0.75 * std.f64.sin(phase)
+        let gain = (std.f64.atan(scale * lfo) - bottom) * norm
+        x[i] = (x[i].to_f64() * (1.0 + s[1] * (gain - 1.0))).to_f32()
+        phase += delta
+        if phase >= tau { phase -= tau }
+    }
+    s[0] = phase
+}
+
+/// Run a bipolar gate with a logarithmic envelope. State: mode, gain, count, ratio.
+priv fn gate(mut x: [f32], mut s: [f64], p: [f64], fs: f64) {
+    let threshold = std.f64.pow(10.0, p[0] / 20.0)
+    let close = threshold * std.f64.pow(10.0, p[1] / 20.0)
+    let floor_gain = std.f64.pow(10.0, p[2] / 20.0)
+    let attack = std.f64.floor(fs * 0.001 * p[3])
+    let hold = std.f64.floor(fs * 0.001 * p[4])
+    let release = std.f64.floor(fs * 0.001 * p[5])
+    for i in 0..x.len() {
+        let v = x[i].to_f64()
+        let peak = std.f64.abs(v)
+        if s[0] == 0.0 { s[1] = floor_gain }
+        if s[0] == 0.0 && p[2] <= -60.0 {
+            x[i] = 0.0
+        } else {
+            x[i] = (v * s[1]).to_f32()
+        }
+        if (s[0] == 0.0 || s[0] == 3.0) && peak >= threshold {
+            s[0] = 1.0
+            s[2] = attack
+            // A geometric ramp preserves constant dB steps without per-sample pow.
+            s[3] = std.f64.pow(1.0 / s[1], 1.0 / attack)
+        }
+        if s[0] == 1.0 {
+            s[1] *= s[3]
+            s[2] -= 1.0
+            if s[2] == 0.0 {
+                s[0] = 2.0
+                s[1] = 1.0
+                s[2] = hold
+            }
+        } else if s[0] == 2.0 {
+            s[2] -= 1.0
+            if peak >= close { s[2] = hold }
+            if s[2] == 0.0 {
+                s[0] = 3.0
+                s[2] = release
+                s[3] = std.f64.pow(floor_gain, 1.0 / release)
+            }
+        }
+        if s[0] == 3.0 {
+            s[1] *= s[3]
+            s[2] -= 1.0
+            if s[2] == 0.0 { s[0] = 0.0 }
+        }
+    }
+}
+
+/// Apply one BellFilter section. Keep input and output history across retuning.
+priv fn bell(mut x: [f32], mut s: [f64], offset: u64, hz: f64, db: f64, q: f64, fs: f64) {
+    let w = 6.283185307179586 * std.num.min(hz / fs, 0.49)
+    let alpha = std.f64.sin(w) / (2.0 * q)
+    let a = std.f64.pow(10.0, db / 40.0)
+    let inv = 1.0 / (1.0 + alpha / a)
+    let b0 = (1.0 + alpha * a) * inv
+    let b1 = -2.0 * std.f64.cos(w) * inv
+    let b2 = (1.0 - alpha * a) * inv
+    let a2 = (1.0 - alpha / a) * inv
+    let x1 = s[offset]
+    let x2 = s[offset + 1]
+    let y1 = s[offset + 2]
+    let y2 = s[offset + 3]
+    for i in 0..x.len() {
+        let v = x[i].to_f64()
+        let y = b0 * v + b1 * (x1 - y1) + b2 * x2 - a2 * y2
+        x2 = x1
+        x1 = v
+        y2 = y1
+        y1 = if std.f64.abs(y) < 1.0e-30 { 0.0 } else { y }
+        x[i] = y1.to_f32()
+    }
+    s[offset] = x1
+    s[offset + 1] = x2
+    s[offset + 2] = y1
+    s[offset + 3] = y2
+}
+
+/// Process an in-place LV2 block with controls validated by the adapter.
+@export("toob_process")
+pub fn process(kind: u32, fs: f64, mut x: [f32], mut s: [f64], p: [f64]) -> i32 {
+    if s.len() < 8 || p.len() < 6 || fs < 8000.0 { return 0 }
+    if kind == 0 {
+        tremolo(mut x, mut s, p, fs)
+    } else if kind == 1 {
+        gate(mut x, mut s, p, fs)
+    } else if kind == 2 {
+        bell(mut x, mut s, 0, p[3], p[4], p[5], fs)
+        bell(mut x, mut s, 4, p[0], p[1], p[2], fs)
+    } else {
+        return 0
+    }
+    1
+}
+
+/// Measure kernels only, excluding fixture buffers and host-side setup.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn check_budget(mut x: [f32], mut a: [f64], mut b: [f64], mut c: [f64], p: [f64], t: [f64]) {
+    tremolo(mut x, mut a, t, 48000.0)
+    gate(mut x, mut b, p, 48000.0)
+    bell(mut x, mut c, 0, 1000.0, 6.0, 1.0, 48000.0)
+}
+
+test "processing kernels avoid heap allocations and buffer copies" {
+    let a: Vec<f64> = Vec.filled(8, 0.0)
+    let b: Vec<f64> = Vec.filled(8, 0.0)
+    let c: Vec<f64> = Vec.filled(8, 0.0)
+    let x: Vec<f32> = Vec.filled(128, 0.5)
+    let p: Vec<f64> = [-20.0, -6.0, -60.0, 1.0, 1.0, 10.0]
+    let t: Vec<f64> = [4.0, 0.5, 0.5]
+    check_budget(mut x, mut a, mut b, mut c, p, t)
+    assert x[127] > 0.0
+}
+
+/// Check the hold detector on a sustained negative signal beyond the release time.
+test "negative peaks sustain hold" {
+    let x: Vec<f32> = Vec.filled(512, -0.5)
+    let s: Vec<f64> = Vec.filled(8, 0.0)
+    let p: Vec<f64> = [-20.0, -6.0, -60.0, 1.0, 1.0, 10.0]
+    gate(mut x, mut s, p, 8000.0)
+    assert x[0] == 0.0
+    assert x[511] == -0.5
+}

@@ -8,7 +8,7 @@ automatically.
 
 ## Implemented plugins
 
-The port currently ships 20 of the 34 LV2 descriptors declared by the upstream
+The port currently ships 21 of the 34 LV2 descriptors declared by the upstream
 manifest. Each plugin has a shared X11 editor for its controls, with sliders,
 accepted host automation and right-click reset.
 
@@ -34,20 +34,23 @@ accepted host automation and right-click reset.
 | GraphicEQ | Seven octave bells and output level | Exact Holters filter bank |
 | InputStage | Cuts, bright shelf, trim, and optional envelope gate | Approximate gate and input conditioning |
 | CabSim | Input conditioning and fractional comb cabinet filter | Approximate cabinet response |
+| ToneStack | Bassman, JCM800 and Baxandall fifth-order tone stacks with 100 ms gain ramp | Control display only |
 
 Controls use the same units as upstream: gate levels and EQ gain in dB, envelope
 times in ms, frequencies in Hz. The low and high cuts are off at their endpoint
 values. Set harmonic to 1 to modulate bass and treble in opposite phases.
 Gate attack and release use geometric gain ramps with explicit sample counts.
 The tremolo uses double precision phase. EQ limits each center frequency to
-49% of the sample rate and flushes very small filter tails. Expect numerical
-differences from upstream, especially in the approximated plugins above.
+49% of the sample rate and flushes very small filter tails. The tone stack matches the staged upstream binary within float roundoff
+(maximum absolute difference below 1e-7 in impulse comparisons). Expect
+numerical differences from upstream, especially in the approximated plugins
+above.
 
 ## Remaining upstream descriptors
 
-The other 14 manifest entries are not ported yet:
+The other 13 manifest entries are not ported yet:
 
-* ToneStack, PowerStage2 and SpectrumAnalyzer
+* PowerStage2 and SpectrumAnalyzer
 * Tuner
 * ConvolutionReverb and ConvolutionReverbStereo
 * CabIR

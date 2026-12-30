@@ -13,7 +13,7 @@ typedef struct {
     GC gc;
     unsigned kind, first;
     int drag, dirty;
-    float value[13];
+    float value[MAX_CONTROLS];
     LV2UI_Write_Function write;
     LV2UI_Controller host;
 } Editor;
@@ -52,7 +52,8 @@ static void change(Editor *e, int i, int x, int reset) {
     const double *range = limits[e->kind][i];
     double t = fmin(1, fmax(0, (x - START) / (double)SPAN));
     float value = reset ? range[2] : range[0] + t * (range[1] - range[0]);
-    if ((e->kind == 7 && i >= 4) || ((e->kind == 0 || e->kind == 8) && i == 3))
+    if ((e->kind == 7 && i >= 4) || ((e->kind == 0 || e->kind == 8) && i == 3)
+            || (e->kind == 20 && i == 3))
         value = roundf(value);
     e->value[i] = value;
     e->write(e->host, i + e->first, sizeof value, 0, &value);

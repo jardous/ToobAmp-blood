@@ -42,6 +42,9 @@ front = [("low_cut", 30, 300, 60), ("bright", 0, 20, 0), ("bright_hz", 1000, 500
          ("high_cut", 2000, 13000, 13000), ("trim", -30, 30, 0)]
 effects["InputStage"] = front + [("threshold", -120, 0, -120)]
 effects["CabSim"] = front + [("comb", 0, 1, 0.32), ("comb_hz", 1000, 10000, 8000)]
+effects["ToneStack"] = [("bass", 0, 1, 0.5), ("mid", 0, 1, 0.5),
+                        ("treble", 0, 1, 0.5), ("ampmodel", 0, 2, 0),
+                        ("gain", -40, 30, 0)]
 
 ttl = """@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
 @prefix doap: <http://usefulinc.com/ns/doap#> .
@@ -50,7 +53,8 @@ ttl = """@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
     ui:binary <editor.so> ; lv2:requiredFeature ui:parent, ui:idleInterface ;
     lv2:extensionData ui:idleInterface .
 """
-header = f"#define PLUGINS {len(effects)}\n"
+max_controls = max(len(v) for v in effects.values())
+header = f"#define PLUGINS {len(effects)}\n#define MAX_CONTROLS {max_controls}\n"
 entries = []
 audio_counts = []
 for index, (name, controls) in enumerate(effects.items()):
@@ -79,12 +83,12 @@ for index, (name, controls) in enumerate(effects.items()):
 header += "#define ENTRIES " + ", ".join(entries) + "\n"
 header += "static const unsigned audio[] = {" + ",".join(audio_counts) + "};\n"
 header += "static const char *const titles[] = {" + ",".join(f'"{n}"' for n in effects) + "};\n"
-header += "static const char *const labels[PLUGINS][13] = {\n"
+header += f"static const char *const labels[PLUGINS][MAX_CONTROLS] = {{\n"
 for controls in effects.values():
     header += "{" + ",".join(f'"{symbol.replace("_", " ").title()}"' for symbol, *_ in controls) + "},\n"
 header += "};\n"
 header += "static const unsigned count[] = {" + ",".join(str(len(v)) for v in effects.values()) + "};\n"
-header += "static const double limits[PLUGINS][13][3] = {\n"
+header += f"static const double limits[PLUGINS][MAX_CONTROLS][3] = {{\n"
 for controls in effects.values():
     header += "{" + ",".join(f"{{{lo},{hi},{d}}}" for _, lo, hi, d in controls) + "},\n"
 Path("build/ports.h").write_text(header + "};\n")

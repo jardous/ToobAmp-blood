@@ -65,7 +65,7 @@ class Effects(unittest.TestCase):
 
     def test_descriptors(self):
         """Validate enumeration and unsupported rates."""
-        self.assertFalse(plugin.lv2_descriptor(20))
+        self.assertFalse(plugin.lv2_descriptor(21))
         with self.assertRaises(ValueError):
             render(0, [], [], fs=0)
 
@@ -196,6 +196,21 @@ class Effects(unittest.TestCase):
         self.assertAlmostEqual(bass[9000], 0, places=5)
         self.assertGreater(abs(treble[9000]), 0.9)
         self.assertAlmostEqual(treble[3000], 0, places=5)
+
+    def test_tonestack(self):
+        """Check passive, Baxandall and gain behavior of the tone stack kernel."""
+        impulse = [1] + [0] * 255
+        neutral = render(20, [0.5, 0.5, 0.5, 0, 0], impulse)
+        quiet = render(20, [0.5, 0.5, 0.5, 0, -40], impulse)
+        for a, b in zip(neutral, quiet):
+            self.assertAlmostEqual(b, a * 0.01, delta=1e-5)
+        active = render(20, [0.5, 0.5, 0.5, 2, 0], impulse)
+        self.assertAlmostEqual(active[0], 0.99017, places=4)
+        self.assertNotEqual(neutral[1:], active[1:])
+        bass = render(20, [1, 0.5, 0.5, 0, 0], impulse)
+        self.assertNotEqual(neutral[:8], bass[:8])
+        self.assertEqual(render(20, [0.5, 0.5, 0.5, 0, 0], impulse, 17, True),
+                         neutral)
 
     def test_blocks(self):
         """Chunk boundaries and port aliasing must leave results unchanged."""

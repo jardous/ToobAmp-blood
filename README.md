@@ -8,7 +8,7 @@ automatically.
 
 ## Implemented plugins
 
-The port currently ships 21 of the 34 LV2 descriptors declared by the upstream
+The port currently ships 22 of the 34 LV2 descriptors declared by the upstream
 manifest. Each plugin has a shared X11 editor for its controls, with sliders,
 accepted host automation and right-click reset.
 
@@ -35,22 +35,25 @@ accepted host automation and right-click reset.
 | InputStage | Cuts, bright shelf, trim, and optional envelope gate | Approximate gate and input conditioning |
 | CabSim | Input conditioning and fractional comb cabinet filter | Approximate cabinet response |
 | ToneStack | Bassman, JCM800 and Baxandall fifth-order tone stacks with 100 ms gain ramp | Control display only |
+| PowerStage2 | 4x oversampled three-stage tube power amp with atan/triode shaping, sag and master ramp | No waveform or meter display |
 
 Controls use the same units as upstream: gate levels and EQ gain in dB, envelope
 times in ms, frequencies in Hz. The low and high cuts are off at their endpoint
 values. Set harmonic to 1 to modulate bass and treble in opposite phases.
 Gate attack and release use geometric gain ramps with explicit sample counts.
 The tremolo uses double precision phase. EQ limits each center frequency to
-49% of the sample rate and flushes very small filter tails. The tone stack matches the staged upstream binary within float roundoff
-(maximum absolute difference below 1e-7 in impulse comparisons). Expect
-numerical differences from upstream, especially in the approximated plugins
-above.
+49% of the sample rate and flushes very small filter tails. The tone stack and
+power stage match the staged upstream binary within float roundoff (maximum
+absolute difference below 1e-6 in impulse, signal, control automation and
+sample-rate comparisons; the triode table is copied exactly from upstream).
+Expect numerical differences from upstream, especially in the approximated
+plugins above.
 
 ## Remaining upstream descriptors
 
-The other 13 manifest entries are not ported yet:
+The other 12 manifest entries are not ported yet:
 
-* PowerStage2 and SpectrumAnalyzer
+* SpectrumAnalyzer
 * Tuner
 * ConvolutionReverb and ConvolutionReverbStereo
 * CabIR
@@ -130,6 +133,7 @@ ctypes over 4,096 blocks at default controls:
 | Gate | 0.77 us |
 | EQ at defaults | 0.87 us |
 | EQ with all six sections active | 1.78 us |
+| PowerStage2 at defaults | 28.7 us |
 
 At 48 kHz the whole chain has 0.67, 1.33, 2.67 or 5.33 ms for 32, 64, 128 or
 256 frames respectively. These are smoke tests, not real-time guarantees.

@@ -53,7 +53,8 @@ static void change(Editor *e, int i, int x, int reset) {
     double t = fmin(1, fmax(0, (x - START) / (double)SPAN));
     float value = reset ? range[2] : range[0] + t * (range[1] - range[0]);
     if ((e->kind == 7 && i >= 4) || ((e->kind == 0 || e->kind == 8) && i == 3)
-            || (e->kind == 20 && i == 3))
+            || (e->kind == 20 && i == 3)
+            || (e->kind == 21 && (i == 3 || i == 9 || i == 16 || i == 12 || i == 19)))
         value = roundf(value);
     e->value[i] = value;
     e->write(e->host, i + e->first, sizeof value, 0, &value);

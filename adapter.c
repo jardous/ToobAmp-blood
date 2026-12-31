@@ -13,6 +13,8 @@ extern int32_t toob_mix(double, float*, size_t, float*, size_t, double*, size_t,
                         const double*, size_t);
 extern int32_t toob_tonestack(double, float*, size_t, double*, size_t,
                               const double*, size_t);
+extern int32_t toob_powerstage(double, float*, size_t, double*, size_t,
+                               const double*, size_t);
 
 typedef struct {
     double fs;
@@ -37,6 +39,7 @@ static LV2_Handle create(const LV2_Descriptor *d, double fs, const char *path,
     if (id == 17 || id == 18) length = 32;
     if (id == 19) length = 30 + (size_t)(fs / 2000);
     if (id == 20) length = 29;
+    if (id == 21) length = 300;
     Effect *e = calloc(1, sizeof *e + sizeof(double) * (length + 27));
     if (e) {
         e->fs = fs;
@@ -64,7 +67,7 @@ static void run(LV2_Handle handle, uint32_t n) {
     float *out = e->ports[1];
     if (!n) return;
     double p[MAX_CONTROLS] = {0};
-    const unsigned kernel[PLUGINS] = {0, 1, 2, 4, 5, 6, 7, 0, 0, 2, 7, 0, 0, 0, 0, 8, 8, 9, 10, 11, 0};
+    const unsigned kernel[PLUGINS] = {0, 1, 2, 4, 5, 6, 7, 0, 0, 2, 7, 0, 0, 0, 0, 8, 8, 9, 10, 11, 0, 0};
     const int stereo = audio[e->kind] == 4;
     float *right = audio[e->kind] > 2 ? e->ports[audio[e->kind] - 1] : NULL;
     for (unsigned i = 0; i < count[e->kind]; ++i) {
@@ -86,6 +89,8 @@ static void run(LV2_Handle handle, uint32_t n) {
         ok = toob_mix(e->fs, out, n, right, n, e->state, 27, p, MAX_CONTROLS);
     else if (e->kind == 20)
         ok = toob_tonestack(e->fs, out, n, e->state, e->length, p, MAX_CONTROLS);
+    else if (e->kind == 21)
+        ok = toob_powerstage(e->fs, out, n, e->state, e->length, p, MAX_CONTROLS);
     else
         ok = toob_process(kernel[e->kind], e->fs, out, n, e->state, e->length, p, MAX_CONTROLS);
     ok = !blood_last_trap_code() && ok;

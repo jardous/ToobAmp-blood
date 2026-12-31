@@ -65,7 +65,7 @@ class Effects(unittest.TestCase):
 
     def test_descriptors(self):
         """Validate enumeration and unsupported rates."""
-        self.assertFalse(plugin.lv2_descriptor(21))
+        self.assertFalse(plugin.lv2_descriptor(22))
         with self.assertRaises(ValueError):
             render(0, [], [], fs=0)
 
@@ -212,6 +212,29 @@ class Effects(unittest.TestCase):
         self.assertEqual(render(20, [0.5, 0.5, 0.5, 0, 0], impulse, 17, True),
                          neutral)
 
+    def test_powerstage(self):
+        """Check PowerStage2 gain, filters, sag, master and chunk invariance."""
+        neutral = [0, 30, 19000, 0, 0, 0, 0, 30, 19000, 0, 0, 0, 1,
+                   0, 30, 19000, 0, 0, 0, 1, 0, 0, 0, 13]
+        signal = [0.2 * math.sin(i / 7) for i in range(6000)]
+        out = render(21, neutral, signal)
+        self.assertTrue(all(math.isfinite(v) for v in out))
+        self.assertGreater(max(map(abs, out[5000:])), 0.01)
+        for controls in (
+                neutral[:4] + [0.7] + neutral[5:],
+                neutral[:3] + [1] + neutral[4:],
+                neutral[:1] + [120, 4000] + neutral[3:],
+                neutral[:12] + [0] + neutral[13:],
+                neutral[:19] + [0] + neutral[20:],
+                neutral[:20] + [0.8, 0.7] + neutral[22:],
+                neutral[:22] + [-6] + neutral[23:]):
+            changed = render(21, controls, signal)
+            self.assertNotEqual(out[5000:], changed[5000:])
+        a = render(21, neutral, signal, 32, False, 32000)
+        b = render(21, neutral, signal, 127, True, 32000)
+        self.assertEqual(a, b)
+        self.assertLess(max(map(abs, a)), 10)
+
     def test_blocks(self):
         """Chunk boundaries and port aliasing must leave results unchanged."""
         data = [math.sin(i / 10) for i in range(2049)]
@@ -230,4 +253,7 @@ if __name__ == "__main__":
     for k in range(3):
         render(k, [], [0.25] * (4096 * 64), bench=True)
     render(2, [400, 3, 1, 2000, -4, 2, 120, 3, 3000, -2, 80, 12000, 1],
+           [0.25] * (4096 * 64), bench=True)
+    render(21, [0, 30, 19000, 0, 0, 0, 0, 30, 19000, 0, 0, 0, 1,
+                0, 30, 19000, 0, 0, 0, 1, 0, 0, 0, 13],
            [0.25] * (4096 * 64), bench=True)

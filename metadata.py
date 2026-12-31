@@ -46,6 +46,19 @@ effects["ToneStack"] = [("bass", 0, 1, 0.5), ("mid", 0, 1, 0.5),
                         ("treble", 0, 1, 0.5), ("ampmodel", 0, 2, 0),
                         ("gain", -40, 30, 0)]
 
+effects["PowerStage2"] = [
+    ("trim1", -20, 20, 0), ("locut1", 30, 300, 30), ("hicut1", 1000, 19000, 19000),
+    ("shape1", 0, 1, 0), ("gain1", 0, 1, 0), ("bias1", -2, 2, 0),
+    ("trim2", -20, 20, 0), ("locut2", 30, 300, 30), ("hicut2", 1000, 19000, 19000),
+    ("shape2", 0, 1, 0), ("gain2", 0, 1, 0), ("bias2", -2, 2, 0),
+    ("gain2_enable", 0, 1, 1),
+    ("trim3", -20, 20, 0), ("locut3", 30, 300, 30), ("hicut3", 1000, 19000, 19000),
+    ("shape3", 0, 1, 0), ("gain3", 0, 1, 0), ("bias3", -2, 2, 0),
+    ("gain3_enable", 0, 1, 1),
+    ("sag", 0, 1, 0), ("sagd", 0, 1, 0), ("master", -60, 30, 0),
+    ("sagf", 5, 25, 13),
+]
+
 ttl = """@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
 @prefix doap: <http://usefulinc.com/ns/doap#> .
 @prefix ui: <http://lv2plug.in/ns/extensions/ui#> .

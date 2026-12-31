@@ -3,6 +3,7 @@
 import ctypes as c
 import math
 import statistics
+import struct
 import time
 import unittest
 
@@ -22,6 +23,18 @@ class Descriptor(c.Structure):
         ("cleanup", c.CFUNCTYPE(None, P)),
         ("extension", P),
     ]
+
+
+class _Map(c.Structure):
+    """LV2 URID map feature table."""
+
+    _fields_ = [("handle", P), ("map", c.CFUNCTYPE(U, P, c.c_char_p))]
+
+
+class _Feature(c.Structure):
+    """Generic LV2 feature descriptor."""
+
+    _fields_ = [("URI", c.c_char_p), ("data", P)]
 
 
 plugin = c.CDLL("build/ToobAmp-blood.lv2/toob.so")
@@ -64,8 +77,14 @@ class Effects(unittest.TestCase):
     """Check reference responses, continuity, aliasing and control boundaries."""
 
     def test_descriptors(self):
-        """Validate enumeration and unsupported rates."""
-        self.assertFalse(plugin.lv2_descriptor(22))
+        """Validate enumeration, distinct identities and unsupported rates."""
+        uris = []
+        for i in range(34):
+            desc = plugin.lv2_descriptor(i)
+            self.assertTrue(desc)
+            uris.append(desc.contents.uri)
+        self.assertEqual(len(set(uris)), 34)
+        self.assertFalse(plugin.lv2_descriptor(34))
         with self.assertRaises(ValueError):
             render(0, [], [], fs=0)
 
@@ -234,6 +253,118 @@ class Effects(unittest.TestCase):
         b = render(21, neutral, signal, 127, True, 32000)
         self.assertEqual(a, b)
         self.assertLess(max(map(abs, a)), 10)
+
+    def test_analysis(self):
+        """Check spectrum notifications and tuner pitch/mute through LV2 ports."""
+        uris = {}
+
+        def map_uri(handle, uri):
+            name = uri.decode()
+            if name not in uris:
+                uris[name] = len(uris) + 1
+            return uris[name]
+
+        callback = c.CFUNCTYPE(U, P, c.c_char_p)(map_uri)
+        map_data = _Map(None, callback)
+        feature = _Feature()
+        feature.URI = b"http://lv2plug.in/ns/ext/urid#map"
+        feature.data = c.cast(c.byref(map_data), P)
+        features = (c.POINTER(_Feature) * 2)()
+        features[0] = c.pointer(feature)
+        features[1] = c.POINTER(_Feature)()
+        feature_ptr = c.cast(features, P)
+        seq_uri = map_uri(None, b"http://lv2plug.in/ns/ext/atom#Sequence")
+        set_uri = map_uri(None, b"http://lv2plug.in/ns/ext/atom#Object")
+        patch_set = map_uri(None, b"http://lv2plug.in/ns/ext/patch#Set")
+        patch_prop = map_uri(None, b"http://lv2plug.in/ns/ext/patch#property")
+        patch_val = map_uri(None, b"http://lv2plug.in/ns/ext/patch#value")
+        urid_uri = map_uri(None, b"http://lv2plug.in/ns/ext/atom#URID")
+        bool_uri = map_uri(None, b"http://lv2plug.in/ns/ext/atom#Bool")
+        response_uri = map_uri(
+            None, b"http://two-play.com/plugins/toob#spectrumResponse")
+        enable_uri = map_uri(
+            None, b"http://two-play.com/plugins/toob#spectrumEnable")
+
+        def padded(blob):
+            """Pad an LV2 atom to the next 8-byte property boundary."""
+            return blob + bytes((-len(blob)) % 8)
+
+        def prop(key, atom):
+            """Encode one patch object property."""
+            return struct.pack("<II", key, 0) + padded(atom)
+
+        def urid_atom(value):
+            """Encode an atom:URID body."""
+            return struct.pack("<III", 4, uris["http://lv2plug.in/ns/ext/atom#URID"], value)
+
+        value = struct.pack("<IIi", 4, bool_uri, 1)
+        body = struct.pack("<II", 0, patch_set) + prop(patch_prop, urid_atom(enable_uri)) + prop(patch_val, value)
+        obj = struct.pack("<II", len(body), set_uri) + body
+        event = struct.pack("<q", 0) + obj
+        message = struct.pack("<II", 8 + len(event), seq_uri) + struct.pack("<II", 0, 0) + event
+
+        desc = plugin.lv2_descriptor(22).contents
+        handle = desc.create(c.byref(desc), 48000, None, feature_ptr)
+        self.assertTrue(handle)
+        try:
+            src, dst = (F * 64)(0.1), (F * 64)()
+            cap = 65536
+            atom_in = (c.c_ubyte * 4096)()
+            atom_in[:len(message)] = message
+            atom_out = (c.c_ubyte * (cap + 8))()
+            controls = [F(60), F(22000), F(0)]
+            ports = [c.cast(src, P), c.cast(dst, P), c.cast(atom_in, P),
+                     c.cast(atom_out, P)] + [c.byref(v) for v in controls]
+            for i, port in enumerate(ports):
+                desc.connect(handle, i, port)
+            desc.activate(handle)
+            for block in range(200):
+                struct.pack_into("<II", atom_out, 0, cap, seq_uri)
+                desc.run(handle, 64)
+                if block == 0:
+                    struct.pack_into("<II", atom_in, 0, 8, seq_uri)
+            size, kind = struct.unpack_from("<II", atom_out, 0)
+            self.assertEqual(kind, seq_uri)
+            self.assertGreater(size, 8)
+            off = 16
+            found = False
+            while off + 16 <= 8 + size:
+                _, asize, atype = struct.unpack_from("<qII", atom_out, off)
+                if atype == set_uri:
+                    body = bytes(atom_out[off + 16:off + 16 + asize])
+                    self.assertIn(struct.pack("<I", response_uri), body)
+                    self.assertIn(b"M0,1000", body)
+                    found = True
+                off += 16 + asize
+            self.assertTrue(found)
+        finally:
+            desc.cleanup(handle)
+
+        desc = plugin.lv2_descriptor(23).contents
+        handle = desc.create(c.byref(desc), 48000, None, feature_ptr)
+        self.assertTrue(handle)
+        try:
+            count = 48000
+            src = (F * count)(*[0.5 * math.sin(math.tau * 440 * i / 48000)
+                                for i in range(count)])
+            dst = (F * count)()
+            freq, mute, ref, threshold = F(-1), F(0), F(440), F(-37)
+            atom_in = (c.c_ubyte * 256)()
+            struct.pack_into("<II", atom_in, 0, 8, seq_uri)
+            atom_out = (c.c_ubyte * (cap + 8))()
+            struct.pack_into("<II", atom_out, 0, cap, seq_uri)
+            ports = [c.byref(freq), c.byref(mute), c.byref(ref),
+                     c.byref(threshold), c.cast(src, P), c.cast(dst, P),
+                     c.cast(atom_in, P), c.cast(atom_out, P)]
+            for i, port in enumerate(ports):
+                desc.connect(handle, i, port)
+            desc.activate(handle)
+            for i in range(0, count, 64):
+                desc.run(handle, 64)
+            self.assertAlmostEqual(freq.value, 66.2326, places=3)
+            self.assertAlmostEqual(dst[0], src[0], places=5)
+        finally:
+            desc.cleanup(handle)
 
     def test_blocks(self):
         """Chunk boundaries and port aliasing must leave results unchanged."""

@@ -1,5 +1,7 @@
 bundle = build/ToobAmp-blood.lv2
 plugin = $(bundle)/toob.so
+native_src = native/toob_native.cpp native/Fft.cpp native/LsMath.cpp native/PitchDetector.cpp
+native_obj = $(patsubst native/%.cpp,build/native/%.o,$(native_src))
 .PHONY: all check clean check-ui
 all: $(plugin) $(bundle)/editor.so
 
@@ -13,8 +15,12 @@ build/libtoob.a: $(wildcard *.blood)
 	mkdir -p build
 	blood build --emit staticlib -o $@
 
-$(plugin): adapter.c build/ports.h $(bundle)/manifest.ttl build/libtoob.a
-	$(CC) -std=c11 -O3 -Wall -Wextra -Ibuild -fPIC -shared -Wl,-z,defs -Wl,--exclude-libs,ALL -o $@ adapter.c build/libtoob.a -lm -ldl -pthread
+build/native/%.o: native/%.cpp $(wildcard native/*.hpp)
+	mkdir -p build/native
+	$(CXX) -std=c++20 -O2 -fPIC -Wall -Wextra -c $< -o $@
+
+$(plugin): adapter.c build/ports.h $(bundle)/manifest.ttl build/libtoob.a $(native_obj)
+	$(CC) -std=c11 -O3 -Wall -Wextra -Ibuild -fPIC -shared -Wl,-z,defs -Wl,--exclude-libs,ALL -o $@ adapter.c build/libtoob.a $(native_obj) -lstdc++ -lm -ldl -pthread
 
 check: all
 	blood check

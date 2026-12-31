@@ -11,7 +11,7 @@ typedef struct {
     Display *display;
     Window window;
     GC gc;
-    unsigned kind, first;
+    unsigned kind;
     int drag, dirty;
     float value[MAX_CONTROLS];
     LV2UI_Write_Function write;
@@ -57,7 +57,7 @@ static void change(Editor *e, int i, int x, int reset) {
             || (e->kind == 21 && (i == 3 || i == 9 || i == 16 || i == 12 || i == 19)))
         value = roundf(value);
     e->value[i] = value;
-    e->write(e->host, i + e->first, sizeof value, 0, &value);
+    e->write(e->host, control_ports[e->kind][i], sizeof value, 0, &value);
     e->dirty = 1;
 }
 
@@ -102,7 +102,6 @@ static LV2UI_Handle open_ui(const LV2UI_Descriptor *desc, const char *uri,
     e->display = XOpenDisplay(NULL);
     if (!e->display) { free(e); return NULL; }
     e->kind = id;
-    e->first = audio[id];
     e->drag = -1;
     e->host = host;
     e->write = write;
@@ -122,8 +121,10 @@ static LV2UI_Handle open_ui(const LV2UI_Descriptor *desc, const char *uri,
 static void receive(LV2UI_Handle handle, uint32_t port, uint32_t size,
                     uint32_t format, const void *data) {
     Editor *e = handle;
-    unsigned i = port - e->first;
-    if (i >= count[e->kind] || format || size != sizeof(float)) return;
+    if (format || size != sizeof(float)) return;
+    unsigned i = 0;
+    while (i < count[e->kind] && control_ports[e->kind][i] != port) ++i;
+    if (i >= count[e->kind]) return;
     const double *range = limits[e->kind][i];
     float value = *(const float *)data;
     if (!isfinite(value)) return;

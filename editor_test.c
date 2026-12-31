@@ -34,7 +34,7 @@ int main(void) {
         LV2UI_Handle handle = ui->instantiate(ui, uris[id], "", capture, &received, &widget, features);
         assert(handle && widget);
         float value = 0.4f;
-        unsigned first = audio[id];
+        unsigned first = control_ports[id][0];
         ui->port_event(handle, first, sizeof value, 0, &value);
         assert(!received);
         XEvent event = {0};

@@ -1,0 +1,295 @@
+namespace toobamp
+
+/// Design the minimum-order Chebyshev I low-pass used for decimation.
+/// Coefficients use five values per stage and the stage count is stored at stages_off.
+priv fn design_cheb(mut s: [f64], coef_off: u64, stages_off: u64,
+                    sampling: f64, cutoff: f64, ripple: f64,
+                    stop_db: f64, stop_hz: f64) -> i32 {
+    let pi = 3.141592653589793238462643383279502884
+    let ln10 = 2.3025850929940456840179914546844
+    let nf = stop_hz / sampling
+    let w = 2.0 * pi * nf
+    let z1r = std.f64.cos(-w)
+    let z1i = std.f64.sin(-w)
+    let z2r = std.f64.cos(-2.0 * w)
+    let z2i = std.f64.sin(-2.0 * w)
+    let fc = cutoff / sampling
+    if fc >= 0.5 || fc < 0.0 { return 0 }
+    let f = std.f64.tan(pi * fc)
+    let eps = std.f64.sqrt(1.0 / std.f64.exp(-ripple * 0.1 * ln10) - 1.0)
+    let x = 1.0 / eps
+    for order in 2u64..20u64 {
+        for j in 0..50u64 { s[coef_off + j] = 0.0 }
+        let ord_f = order.to_f64()
+        let v0 = std.f64.ln(x + std.f64.sqrt(x * x + 1.0)) / ord_f
+        let sinh_v0 = -std.f64.sinh(v0)
+        let cosh_v0 = std.f64.cosh(v0)
+        let n2 = 2.0 * ord_f
+        let pairs = order / 2
+        for i in 0..pairs {
+            let k = 2.0 * i.to_f64() + 1.0 - ord_f
+            let a = sinh_v0 * std.f64.cos(k * pi / n2)
+            let b = cosh_v0 * std.f64.sin(k * pi / n2)
+            let ca = f * a
+            let cb = f * b
+            let nr = 1.0 + ca
+            let ni = cb
+            let dr = 1.0 - ca
+            let di = -cb
+            let den = dr * dr + di * di
+            let pr = (nr * dr + ni * di) / den
+            let pim = (ni * dr - nr * di) / den
+            let at = coef_off + i * 5
+            s[at] = 1.0
+            s[at + 1] = 2.0
+            s[at + 2] = 1.0
+            s[at + 3] = -2.0 * pr
+            s[at + 4] = pr * pr + pim * pim
+        }
+        if order % 2 != 0 {
+            let cr = sinh_v0 * f
+            let pr = (1.0 + cr) / (1.0 - cr)
+            let at = coef_off + pairs * 5
+            s[at] = 1.0
+            s[at + 1] = 1.0
+            s[at + 2] = 0.0
+            s[at + 3] = -pr
+            s[at + 4] = 0.0
+        }
+        let stages = (order + 1) / 2
+        let normal = if order % 2 != 0 { 1.0 } else { std.f64.pow(10.0, -ripple / 20.0) }
+        let ch0 = 1.0
+        let cb0 = 1.0
+        for i in 0..stages {
+            let at = coef_off + i * 5
+            ch0 *= s[at] + s[at + 1] + s[at + 2]
+            cb0 *= 1.0 + s[at + 3] + s[at + 4]
+        }
+        let scale = normal / std.f64.abs(ch0 / cb0)
+        let chr = 1.0
+        let chi = 0.0
+        let cbr = 1.0
+        let cbi = 0.0
+        for i in 0..stages {
+            let at = coef_off + i * 5
+            let stage_scale = if i == 0 { scale } else { 1.0 }
+            let b0 = s[at] * stage_scale
+            let b1 = s[at + 1] * stage_scale
+            let b2 = s[at + 2] * stage_scale
+            let a1 = s[at + 3]
+            let a2 = s[at + 4]
+            let ctr = b0 + b1 * z1r + b2 * z2r
+            let cti = b1 * z1i + b2 * z2i
+            let cbr_stage = 1.0 + a1 * z1r + a2 * z2r
+            let cbi_stage = a1 * z1i + a2 * z2i
+            let nchr = chr * ctr - chi * cti
+            let nchi = chr * cti + chi * ctr
+            let ncbr = cbr * cbr_stage - cbi * cbi_stage
+            let ncbi = cbr * cbi_stage + cbi * cbr_stage
+            chr = nchr
+            chi = nchi
+            cbr = ncbr
+            cbi = ncbi
+        }
+        let den = cbr * cbr + cbi * cbi
+        let rr = (chr * cbr + chi * cbi) / den
+        let ri = (chi * cbr - chr * cbi) / den
+        let mag = std.f64.hypot(rr, ri)
+        let db = std.f64.log10(mag) * 20.0
+        if db < stop_db {
+            s[coef_off] *= scale
+            s[coef_off + 1] *= scale
+            s[coef_off + 2] *= scale
+            s[stages_off] = stages.to_f64()
+            return 1
+        }
+    }
+    0
+}
+
+/// Advance a cascaded direct-form-two filter for one sample.
+priv fn cheb_tick(mut s: [f64], coef: u64, state: u64, stages: u64, input: f64) -> f64 {
+    let value = input
+    for i in 0..stages {
+        let at = coef + i * 5
+        let st = state + i * 2
+        let v1 = s[st]
+        let v2 = s[st + 1]
+        let w = value - s[at + 3] * v1 - s[at + 4] * v2
+        let out = s[at] * w + s[at + 1] * v1 + s[at + 2] * v2
+        s[st + 1] = v1
+        s[st] = w
+        value = out
+    }
+    value
+}
+
+/// Pass audio through while capturing the rolling spectrum window in state.
+/// State: 0 ring head, 1 sample count, 2 state (0 idle, 1 capturing, 2 ready),
+/// 3 enabled refcount, 4 pending hold reset, 5..7 last min/max/level,
+/// 8 trigger flag, 9 reserved, 10 initialized, 16.. ring buffer.
+@export("toob_spectrum")
+pub fn spectrum(fs: f64, mut x: [f32], mut s: [f64], p: [f64]) -> i32 {
+    if s.len() < 32 || p.len() < 3 { return 0 }
+    let ring_size = s.len() - 16
+    let per_update = (fs / 15.0).to_u64().to_f64()
+    if s[10] == 0.0 {
+        s[10] = 1.0
+        s[5] = p[0]
+        s[6] = p[1]
+        s[7] = p[2]
+        s[4] = 1.0
+    }
+    if p[0] != s[5] || p[1] != s[6] || p[2] != s[7] {
+        s[5] = p[0]
+        s[6] = p[1]
+        s[7] = p[2]
+        s[4] = 1.0
+        s[1] = 0.0
+        s[2] = 0.0
+    }
+    let enabled = s[3] != 0.0
+    if !enabled {
+        if s[2] == 1.0 || s[2] == 2.0 { s[2] = 0.0 }
+        s[8] = 0.0
+    } else if s[2] == 0.0 {
+        s[2] = 1.0
+        if s[1] >= per_update {
+            s[2] = 2.0
+            s[8] = 1.0
+            s[1] = 0.0
+        }
+    }
+    let mut_head = s[0].to_u64()
+    let mut_count = s[1]
+    for i in 0..x.len() {
+        s[16 + mut_head] = x[i].to_f64()
+        mut_head += 1
+        if mut_head == ring_size { mut_head = 0 }
+    }
+    if mut_count < per_update {
+        let next = std.num.min(per_update, mut_count + x.len().to_f64())
+        s[1] = next
+        if next >= per_update && s[2] == 1.0 {
+            s[2] = 2.0
+            s[8] = 1.0
+            s[1] = 0.0
+        }
+    }
+    s[0] = mut_head.to_f64()
+    1
+}
+
+/// Tuner state offsets. The ring stores eight FFT windows of decimated audio.
+priv fn tuner_dezipper_to(mut s: [f64], value: f64) {
+    // ControlDezipper default sampleRate is 44100 and Tuner uses a 0.1 s ramp.
+    let value_f: f32 = value.to_f32()
+    let target_f: f32 = s[76].to_f32()
+    if value_f != target_f {
+        let sr: f32 = 44100.0
+        let secs: f32 = 0.1
+        let remaining_f: f32 = sr * secs
+        let remaining: u64 = remaining_f.to_u64()
+        s[78] = remaining.to_f64()
+        if remaining == 0 {
+            s[77] = 0.0
+            s[75] = value_f.to_f64()
+            s[76] = value_f.to_f64()
+        } else {
+            s[76] = value_f.to_f64()
+            let x_f: f32 = s[75].to_f32()
+            let dx_f: f32 = (value_f - x_f) / remaining.to_f64().to_f32()
+            s[77] = dx_f.to_f64()
+        }
+    }
+}
+
+/// Advance the mute dezipper with float rounding matching ControlDezipper.
+priv fn tuner_dezipper_tick(mut s: [f64]) -> f64 {
+    let remaining = s[78].to_u64()
+    if remaining != 0 {
+        let x_f: f32 = s[75].to_f32()
+        let dx_f: f32 = s[77].to_f32()
+        let next: f32 = x_f + dx_f
+        s[75] = next.to_f64()
+        let left = remaining - 1
+        s[78] = left.to_f64()
+        if left == 0 {
+            s[75] = s[76]
+        }
+    }
+    s[75]
+}
+
+/// Filter and decimate tuner audio, maintain the pitch ring, and ramp mute.
+/// State layout: filter coefficients 0..49, stages 50, filter state 52..71,
+/// subsample index 72, subsample count 73, last mute 74, dezipper 75..78,
+/// initialized 79, muted 80, ring head 81, request frame index 84,
+/// request flag 85, request ring head 86, decimated ring 128..32895.
+@export("toob_tuner")
+pub fn tuner(fs: f64, mut x: [f32], mut s: [f64], p: [f64]) -> i32 {
+    if s.len() < 32896 || p.len() < 3 { return 0 }
+    if s[50] == 0.0 {
+        let sub = fs
+        while sub > 24000.0 { sub = sub / 2.0 }
+        let ok = design_cheb(mut s, 0, 50, fs, 1200.0, 0.1, -60.0, sub / 2.0)
+        if ok == 0 { return 0 }
+        s[73] = (fs / sub).to_u64().to_f64()
+        s[72] = 0.0
+    }
+    if s[79] == 0.0 {
+        let mute = p[0]
+        s[74] = mute
+        let muted = mute != 0.0
+        s[80] = if muted { 1.0 } else { 0.0 }
+        let v = if muted { 0.0 } else { 1.0 }
+        s[75] = v
+        s[76] = v
+        s[77] = 0.0
+        s[78] = 0.0
+        s[79] = 1.0
+    }
+    let mute = p[0]
+    if mute != s[74] {
+        s[74] = mute
+        let muted = mute != 0.0
+        let was_muted = s[80] > 0.5
+        if was_muted != muted {
+            s[80] = if muted { 1.0 } else { 0.0 }
+            tuner_dezipper_to(mut s, if muted { 0.0 } else { 1.0 })
+        }
+    }
+    // Upstream requests a detection every rate/15 frames before processing audio.
+    s[85] = 0.0
+    if s[84] <= 0.0 {
+        s[85] = 1.0
+        s[86] = s[81]
+        s[84] = (fs / 15.0).to_u64().to_f64()
+    } else {
+        s[84] -= x.len().to_f64()
+        if s[84] < 0.0 { s[84] = 0.0 }
+    }
+    let stages = s[50].to_u64()
+    let sub_count = s[73].to_u64()
+    let sub_index_start = s[72].to_u64()
+    let sub_index = sub_index_start
+    let head = s[81].to_u64()
+    let mut_head = head
+    for i in 0..x.len() {
+        let v: f32 = x[i]
+        let sub_v = cheb_tick(mut s, 0, 52, stages, v.to_f64())
+        sub_index += 1
+        if sub_index == sub_count {
+            sub_index = 0
+            s[128 + mut_head] = sub_v
+            mut_head += 1
+            if mut_head == 32768 { mut_head = 0 }
+        }
+        let mute_gain = tuner_dezipper_tick(mut s)
+        let out: f32 = v * mute_gain.to_f32()
+        x[i] = out
+    }
+    s[72] = sub_index.to_f64()
+    s[81] = mut_head.to_f64()
+    1
+}

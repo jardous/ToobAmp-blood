@@ -1,5 +1,5 @@
 Package {
     name: "toobamp"
     version: "0.1.0"
-    ffi: Ffi { symbols: ["toob_process", "toob_mix", "toob_space", "toob_tonestack", "toob_powerstage"] }
+    ffi: Ffi { symbols: ["toob_process", "toob_mix", "toob_space", "toob_tonestack", "toob_powerstage", "toob_spectrum", "toob_tuner"] }
 }
